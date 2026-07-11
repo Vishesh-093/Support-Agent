@@ -2,27 +2,83 @@
 
 A secure, evidence-first AI-assisted IT support and network diagnostic agent.
 
-## Project principles
+## What v0.1 does
 
-- Diagnostic tools collect facts.
-- Structured validation checks tool results.
-- Deterministic rules produce technical diagnoses.
-- AI explains verified evidence in clear language.
-- The AI never receives unrestricted shell access.
-- Every repair attempt must be verified by rerunning the relevant diagnostic.
-- Unresolved or uncertain incidents are escalated to IT.
+- Detects the local default IPv4 gateway when supported.
+- Pings the gateway and a public internet target.
+- Performs DNS resolution automatically.
+- Uses deterministic rules to classify the likely fault.
+- Separates verified evidence from diagnosis and uncertainty.
+- Saves unresolved incidents as structured JSON.
+- Can optionally email an IT department through configured SMTP settings.
 
-## Learning path
+This release deliberately contains **no LLM integration and no automatic repair commands**. The diagnostic core must be reliable before an AI conversation layer is added.
 
-1. Python fundamentals
-2. Networking fundamentals
-3. Safe diagnostic execution
-4. Structured results with Pydantic
-5. Deterministic diagnosis rules
-6. Logging and incident reporting
-7. LLM tool calling and anti-hallucination controls
-8. Anomaly detection
+## Security properties
 
-## First milestone
+- No `shell=True`.
+- User-supplied targets are validated.
+- Commands use fixed argument lists and timeouts.
+- The agent supports `insufficient_evidence` rather than guessing.
+- It does not declare an issue fixed merely because a command ran.
 
-Build and test one safe, cross-platform ping diagnostic that validates its target, applies a timeout, and returns structured evidence.
+## Install
+
+```bash
+python -m venv .venv
+```
+
+Activate the environment, then install:
+
+```bash
+python -m pip install -e ".[dev]"
+```
+
+## Run
+
+```bash
+support-agent
+```
+
+Custom DNS test:
+
+```bash
+support-agent --domain openai.com --internet-target 1.1.1.1
+```
+
+A non-zero exit code means the agent detected a likely fault or lacked enough evidence. An incident JSON file is written under `incidents/`.
+
+## Optional IT email notification
+
+Set these environment variables:
+
+- `SUPPORT_SMTP_HOST`
+- `SUPPORT_SMTP_PORT`
+- `SUPPORT_FROM_EMAIL`
+- `SUPPORT_IT_EMAIL`
+- `SUPPORT_SMTP_USERNAME` (optional)
+- `SUPPORT_SMTP_PASSWORD` (optional)
+
+Then run:
+
+```bash
+support-agent --notify-it
+```
+
+Do not commit SMTP credentials or `.env` files.
+
+## Test
+
+```bash
+pytest
+```
+
+## Architecture
+
+```text
+approved diagnostics -> validated structured results -> deterministic diagnosis -> user report / IT escalation
+```
+
+## Next milestone
+
+Add safe, explicitly allowlisted repair actions with before-and-after verification. Only after that should an LLM be allowed to choose among approved tools and explain results.
