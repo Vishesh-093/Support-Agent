@@ -1,0 +1,38 @@
+[
+  {
+    "id": "win11-dns-cache-001",
+    "title": "Clear the DNS client cache on Windows 11",
+    "issue_code": "likely_dns_issue",
+    "os_name": "windows",
+    "os_versions": ["11"],
+    "risk_level": "low",
+    "verified": true,
+    "reviewed_on": "2026-07-12",
+    "reviewed_by": "Support-Agent maintainers",
+    "source_name": "Microsoft Learn — ipconfig",
+    "source_url": "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/ipconfig",
+    "video_url": null,
+    "steps": [
+      {
+        "title": "Open Windows Terminal",
+        "instruction": "Right-click Start and select Terminal. Do not enter administrator credentials you do not own or know.",
+        "image_asset": "assets/windows11/dns_flush_01.svg"
+      },
+      {
+        "title": "Clear the DNS cache",
+        "instruction": "Type ipconfig /flushdns and press Enter. This clears the local DNS client resolver cache; it does not change the configured DNS server.",
+        "image_asset": "assets/windows11/dns_flush_02.svg"
+      },
+      {
+        "title": "Verify instead of assuming",
+        "instruction": "Return to Support-Agent and run the diagnostics again. The issue is fixed only when DNS resolution passes.",
+        "image_asset": "assets/windows11/dns_flush_03.svg"
+      }
+    ],
+    "escalation_conditions": [
+      "Windows blocks the command or requests credentials the user is not authorized to use.",
+      "DNS resolution still fails after the cache is cleared.",
+      "The problem affects multiple users or a monitored server is degraded."
+    ]
+  }
+]
