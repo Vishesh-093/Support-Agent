@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "support-agent"
-version = "0.1.0"
-description = "Evidence-first IT support and network diagnostic agent"
+version = "0.2.0"
+description = "Evidence-first local IT support and self-service coaching agent"
 requires-python = ">=3.12"
 dependencies = [
   "pydantic>=2.7,<3",
@@ -18,6 +18,12 @@ dev = [
 
 [project.scripts]
 support-agent = "support_agent.cli:main"
+
+[tool.setuptools.package-data]
+support_agent = [
+  "content/*.json",
+  "assets/**/*.svg",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
