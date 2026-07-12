@@ -19,7 +19,7 @@ from support_agent.models import DiagnosticStatus
 
 from .models import ActionId, SignedTask, TaskResultSubmission, TaskStatus
 from .policy import validate_task_parameters
-from .security import sign_request, verify_payload_signature
+from .security import generate_request_nonce, sign_request, verify_payload_signature
 
 
 class EndpointSettings(BaseModel):
@@ -57,10 +57,19 @@ class ControlClient:
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> tuple[int, bytes]:
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8") if payload is not None else b""
         timestamp = str(int(time.time()))
+        nonce = generate_request_nonce()
         headers = {
             "X-Device-Id": self.settings.device_id,
             "X-Timestamp": timestamp,
-            "X-Signature": sign_request(self.settings.device_secret, method, path, timestamp, body),
+            "X-Request-Nonce": nonce,
+            "X-Signature": sign_request(
+                self.settings.device_secret,
+                method,
+                path,
+                timestamp,
+                nonce,
+                body,
+            ),
         }
         if payload is not None:
             headers["Content-Type"] = "application/json"

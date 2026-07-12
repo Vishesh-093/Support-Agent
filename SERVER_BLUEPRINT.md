@@ -47,9 +47,13 @@ The policy broker rejects:
 - tasks signed for another device;
 - task payloads changed after signing;
 - requests outside the accepted clock-skew window;
+- request signatures replayed with an already consumed per-device nonce;
 - remote plain-HTTP endpoint connections unless explicitly enabled for development.
 
-Each registered device receives an independent random secret. The secret signs both task envelopes and endpoint HTTP requests.
+Each registered device receives an independent random secret. The secret signs both
+task envelopes and endpoint HTTP requests. Each request includes a random nonce in
+the signature, and the server atomically records recently consumed nonces so a
+captured request cannot be accepted twice.
 
 ## Consent boundary
 

@@ -57,8 +57,16 @@ class ControlStore:
                     error TEXT,
                     completed_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS request_nonces (
+                    device_id TEXT NOT NULL REFERENCES devices(device_id),
+                    nonce TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    PRIMARY KEY (device_id, nonce)
+                );
                 CREATE INDEX IF NOT EXISTS idx_tasks_device_status
                     ON tasks(device_id, status, created_at);
+                CREATE INDEX IF NOT EXISTS idx_request_nonces_expiry
+                    ON request_nonces(expires_at);
                 """
             )
         try:
@@ -82,6 +90,32 @@ class ControlStore:
         with self._connect() as connection:
             row = connection.execute("SELECT secret FROM devices WHERE device_id = ?", (device_id,)).fetchone()
         return str(row["secret"]) if row else None
+
+    def consume_request_nonce(
+        self,
+        device_id: str,
+        nonce: str,
+        *,
+        retention_seconds: int = 180,
+    ) -> bool:
+        """Record a signed request nonce, returning false if it was already used."""
+        now = _utcnow()
+        expires_at = now + timedelta(seconds=retention_seconds)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "DELETE FROM request_nonces WHERE expires_at <= ?",
+                (now.isoformat(),),
+            )
+            try:
+                connection.execute(
+                    """INSERT INTO request_nonces(device_id, nonce, expires_at)
+                    VALUES (?, ?, ?)""",
+                    (device_id, nonce, expires_at.isoformat()),
+                )
+            except sqlite3.IntegrityError:
+                return False
+        return True
 
     def create_task(self, device_id: str, action: ActionId, parameters: dict[str, Any], requires_consent: bool, ttl_seconds: int) -> TaskView:
         if self.get_device_secret(device_id) is None:

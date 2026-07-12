@@ -59,31 +59,61 @@ def create_app(settings: ServerSettings | None = None) -> FastAPI:
 
     async def require_device(request: Request, device_id: str) -> None:
         timestamp = request.headers.get("x-timestamp")
+        nonce = request.headers.get("x-request-nonce")
         signature = request.headers.get("x-signature")
-        if request.headers.get("x-device-id") != device_id or not timestamp or not signature:
+        if (
+            request.headers.get("x-device-id") != device_id
+            or not timestamp
+            or not nonce
+            or not signature
+        ):
             raise HTTPException(status_code=401, detail="signed device request required")
         secret = store.get_device_secret(device_id)
         if secret is None:
             raise HTTPException(status_code=404, detail="unknown device")
         body = await request.body()
-        if not verify_request_signature(secret, request.method, request.url.path, timestamp, body, signature):
-            raise HTTPException(status_code=403, detail="invalid or expired request signature")
+        if not verify_request_signature(
+            secret,
+            request.method,
+            request.url.path,
+            timestamp,
+            nonce,
+            body,
+            signature,
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="invalid or expired request signature",
+            )
+        if not store.consume_request_nonce(device_id, nonce):
+            raise HTTPException(
+                status_code=403,
+                detail="request signature has already been used",
+            )
         store.touch_device(device_id)
 
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.post("/v1/devices/register", response_model=RegisterDeviceResponse)
-    def register_device(payload: RegisterDeviceRequest, _: Annotated[None, Depends(require_bootstrap)]) -> RegisterDeviceResponse:
+    @app.post(
+        "/v1/devices/register",
+        response_model=RegisterDeviceResponse,
+        dependencies=[Depends(require_bootstrap)],
+    )
+    def register_device(payload: RegisterDeviceRequest) -> RegisterDeviceResponse:
         try:
             secret = store.register_device(payload.device_id, payload.display_name)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return RegisterDeviceResponse(device_id=payload.device_id, device_secret=secret)
 
-    @app.post("/v1/admin/tasks", response_model=TaskView)
-    def create_task(payload: CreateTaskRequest, _: Annotated[None, Depends(require_admin)]) -> TaskView:
+    @app.post(
+        "/v1/admin/tasks",
+        response_model=TaskView,
+        dependencies=[Depends(require_admin)],
+    )
+    def create_task(payload: CreateTaskRequest) -> TaskView:
         try:
             parameters = validate_task_parameters(payload.action, payload.parameters)
             policy = ACTION_POLICIES[payload.action]
@@ -91,8 +121,12 @@ def create_app(settings: ServerSettings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.get("/v1/admin/tasks/{task_id}", response_model=TaskView)
-    def get_task(task_id: str, _: Annotated[None, Depends(require_admin)]) -> TaskView:
+    @app.get(
+        "/v1/admin/tasks/{task_id}",
+        response_model=TaskView,
+        dependencies=[Depends(require_admin)],
+    )
+    def get_task(task_id: str) -> TaskView:
         try:
             return store.get_task(task_id)
         except ValueError as exc:

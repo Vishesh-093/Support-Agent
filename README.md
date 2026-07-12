@@ -19,6 +19,7 @@ This release deliberately contains **no LLM integration and no automatic repair 
 - No `shell=True`.
 - User-supplied targets are validated.
 - Commands use fixed argument lists and timeouts.
+- Signed endpoint requests use one-time nonces to prevent replay.
 - The agent supports `insufficient_evidence` rather than guessing.
 - It does not declare an issue fixed merely because a command ran.
 
