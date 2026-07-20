@@ -3,11 +3,13 @@ from __future__ import annotations
 import json
 import os
 import platform
+import secrets
 import subprocess
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
@@ -21,6 +23,8 @@ from .models import ActionId, SignedTask, TaskResultSubmission, TaskStatus
 from .policy import validate_task_parameters
 from .security import sign_request, verify_payload_signature
 
+DEFAULT_CONFIG = Path.home() / ".support-agent" / "endpoint.json"
+
 
 class EndpointSettings(BaseModel):
     server_url: str
@@ -30,20 +34,27 @@ class EndpointSettings(BaseModel):
     poll_interval_seconds: float = 5.0
 
     @classmethod
-    def from_environment(cls) -> "EndpointSettings":
-        values = {
-            "server_url": os.getenv("SUPPORT_SERVER_URL"),
-            "device_id": os.getenv("SUPPORT_DEVICE_ID"),
-            "device_secret": os.getenv("SUPPORT_DEVICE_SECRET"),
-        }
+    def load(cls, path: str | Path | None = None) -> "EndpointSettings":
+        config_path = Path(path or os.getenv("SUPPORT_ENDPOINT_CONFIG", DEFAULT_CONFIG))
+        if config_path.is_file():
+            return cls.model_validate_json(config_path.read_text(encoding="utf-8"))
+        values = {"server_url": os.getenv("SUPPORT_SERVER_URL"), "device_id": os.getenv("SUPPORT_DEVICE_ID"),
+                  "device_secret": os.getenv("SUPPORT_DEVICE_SECRET")}
         missing = [name for name, value in values.items() if not value]
         if missing:
             raise RuntimeError(f"missing endpoint configuration: {', '.join(missing)}")
-        return cls(
-            **values,
-            allow_http=os.getenv("SUPPORT_ALLOW_HTTP") == "1",
-            poll_interval_seconds=float(os.getenv("SUPPORT_POLL_INTERVAL", "5")),
-        )
+        return cls(**values, allow_http=os.getenv("SUPPORT_ALLOW_HTTP") == "1",
+                   poll_interval_seconds=float(os.getenv("SUPPORT_POLL_INTERVAL", "5")))
+
+    def save(self, path: str | Path | None = None) -> Path:
+        config_path = Path(path or DEFAULT_CONFIG)
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(self.model_dump_json(indent=2), encoding="utf-8")
+        try:
+            os.chmod(config_path, 0o600)
+        except OSError:
+            pass
+        return config_path
 
 
 class ControlClient:
@@ -55,54 +66,38 @@ class ControlClient:
         self.base_url = settings.server_url.rstrip("/")
 
     def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> tuple[int, bytes]:
-        body = json.dumps(payload, separators=(",", ":")).encode("utf-8") if payload is not None else b""
+        body = json.dumps(payload, separators=(",", ":")).encode() if payload is not None else b""
         timestamp = str(int(time.time()))
-        headers = {
-            "X-Device-Id": self.settings.device_id,
-            "X-Timestamp": timestamp,
-            "X-Signature": sign_request(self.settings.device_secret, method, path, timestamp, body),
-        }
+        nonce = secrets.token_urlsafe(18)
+        headers = {"X-Device-Id": self.settings.device_id, "X-Timestamp": timestamp, "X-Nonce": nonce,
+                   "X-Signature": sign_request(self.settings.device_secret, method, path, timestamp, nonce, body)}
         if payload is not None:
             headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(
-            f"{self.base_url}{path}",
-            data=body if payload is not None else None,
-            headers=headers,
-            method=method,
-        )
+        request = urllib.request.Request(f"{self.base_url}{path}", data=body if payload is not None else None,
+                                         headers=headers, method=method)
         try:
             with urllib.request.urlopen(request, timeout=15) as response:
                 return response.status, response.read()
         except urllib.error.HTTPError as exc:
             if exc.code == 204:
                 return 204, b""
-            detail = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"control server returned {exc.code}: {detail}") from exc
+            raise RuntimeError(f"control server returned {exc.code}: {exc.read().decode(errors='replace')}") from exc
 
     def poll_task(self) -> SignedTask | None:
-        path = f"/v1/devices/{self.settings.device_id}/tasks/next"
-        status_code, body = self._request("GET", path)
-        if status_code == 204:
-            return None
-        return SignedTask.model_validate_json(body)
+        status_code, body = self._request("GET", f"/v1/devices/{self.settings.device_id}/tasks/next")
+        return None if status_code == 204 else SignedTask.model_validate_json(body)
 
     def submit_result(self, task_id: str, submission: TaskResultSubmission) -> None:
-        path = f"/v1/devices/{self.settings.device_id}/tasks/{task_id}/results"
-        status_code, _ = self._request("POST", path, submission.model_dump(mode="json"))
+        status_code, _ = self._request("POST", f"/v1/devices/{self.settings.device_id}/tasks/{task_id}/results",
+                                       submission.model_dump(mode="json"))
         if status_code != 204:
             raise RuntimeError(f"unexpected result status: {status_code}")
 
 
 def task_signing_payload(task: SignedTask) -> dict[str, Any]:
-    return {
-        "task_id": task.task_id,
-        "device_id": task.device_id,
-        "action": task.action.value,
-        "parameters": task.parameters,
-        "requires_consent": task.requires_consent,
-        "created_at": task.created_at.isoformat(),
-        "expires_at": task.expires_at.isoformat(),
-    }
+    return {"task_id": task.task_id, "device_id": task.device_id, "action": task.action.value,
+            "parameters": task.parameters, "requires_consent": task.requires_consent,
+            "created_at": task.created_at.isoformat(), "expires_at": task.expires_at.isoformat()}
 
 
 def validate_signed_task(task: SignedTask, settings: EndpointSettings) -> None:
@@ -115,77 +110,65 @@ def validate_signed_task(task: SignedTask, settings: EndpointSettings) -> None:
     validate_task_parameters(task.action, task.parameters)
 
 
-def execute_task(task: SignedTask, settings: EndpointSettings, *, interactive: bool = False, consent_prompt: Callable[[str], bool] | None = None) -> TaskResultSubmission:
+def execute_task(task: SignedTask, settings: EndpointSettings, *, interactive: bool = False,
+                 consent_prompt: Callable[[str], bool] | None = None) -> TaskResultSubmission:
     try:
         validate_signed_task(task, settings)
     except ValueError as exc:
         return TaskResultSubmission(status=TaskStatus.FAILED, error=str(exc))
-
     if task.requires_consent:
         if not interactive:
-            return TaskResultSubmission(status=TaskStatus.CONSENT_REQUIRED, error="This action requires consent on the endpoint device.")
+            return TaskResultSubmission(status=TaskStatus.CONSENT_REQUIRED, error="Action requires consent on the endpoint.")
         prompt = consent_prompt or _default_consent_prompt
         if not prompt(f"Allow Support-Agent to run {task.action.value}?"):
             return TaskResultSubmission(status=TaskStatus.DECLINED, error="User declined the action.")
-
     try:
         if task.action == ActionId.NETWORK_SNAPSHOT:
-            report = SupportAgent().run(**task.parameters)
-            return TaskResultSubmission(status=TaskStatus.COMPLETED, output=report.model_dump(mode="json"))
+            return TaskResultSubmission(status=TaskStatus.COMPLETED,
+                                        output=SupportAgent().run(**task.parameters).model_dump(mode="json"))
         if task.action == ActionId.PING_HOST:
             result = ping_host(task.parameters["target"])
-            status = TaskStatus.COMPLETED if result.status != DiagnosticStatus.UNKNOWN else TaskStatus.FAILED
-            return TaskResultSubmission(status=status, output=result.model_dump(mode="json"), error=result.error)
+            return TaskResultSubmission(status=TaskStatus.COMPLETED, output=result.model_dump(mode="json"), error=result.error)
         if task.action == ActionId.DNS_LOOKUP:
             result = resolve_dns(task.parameters["domain"])
-            status = TaskStatus.COMPLETED if result.status != DiagnosticStatus.UNKNOWN else TaskStatus.FAILED
-            return TaskResultSubmission(status=status, output=result.model_dump(mode="json"), error=result.error)
+            return TaskResultSubmission(status=TaskStatus.COMPLETED, output=result.model_dump(mode="json"), error=result.error)
         if task.action == ActionId.FLUSH_DNS:
             return _flush_dns_with_verification(task.parameters["domain"])
     except Exception as exc:
         return TaskResultSubmission(status=TaskStatus.FAILED, error=f"approved action failed: {type(exc).__name__}: {exc}")
-
     return TaskResultSubmission(status=TaskStatus.FAILED, error="action is not implemented")
 
 
 def _flush_dns_with_verification(domain: str) -> TaskResultSubmission:
     before = resolve_dns(domain)
     if before.status == DiagnosticStatus.PASSED:
-        return TaskResultSubmission(status=TaskStatus.COMPLETED, output={"before": before.model_dump(mode="json"), "action": "not_needed", "after": None})
+        return TaskResultSubmission(status=TaskStatus.COMPLETED,
+                                    output={"before": before.model_dump(mode="json"), "action": "not_needed", "after": None,
+                                            "verified_fixed": True})
     if platform.system().lower() != "windows":
-        return TaskResultSubmission(status=TaskStatus.FAILED, output={"before": before.model_dump(mode="json")}, error="flush_dns is currently implemented only for Windows")
-    completed = subprocess.run(
-        ["ipconfig", "/flushdns"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-        shell=False,
-    )
+        return TaskResultSubmission(status=TaskStatus.FAILED, output={"before": before.model_dump(mode="json")},
+                                    error="flush_dns is currently implemented only for Windows")
+    completed = subprocess.run(["ipconfig", "/flushdns"], capture_output=True, text=True, timeout=10, check=False, shell=False)
     after = resolve_dns(domain)
     verified = completed.returncode == 0 and after.status == DiagnosticStatus.PASSED
-    return TaskResultSubmission(
-        status=TaskStatus.COMPLETED if verified else TaskStatus.FAILED,
-        output={
-            "before": before.model_dump(mode="json"),
-            "action": {"id": "flush_dns", "return_code": completed.returncode, "completed": completed.returncode == 0},
-            "after": after.model_dump(mode="json"),
-            "verified_fixed": verified,
-        },
-        error=None if verified else "DNS did not pass verification after the approved action",
-    )
+    return TaskResultSubmission(status=TaskStatus.COMPLETED if verified else TaskStatus.FAILED,
+                                output={"before": before.model_dump(mode="json"),
+                                        "action": {"id": "flush_dns", "return_code": completed.returncode},
+                                        "after": after.model_dump(mode="json"), "verified_fixed": verified},
+                                error=None if verified else "DNS did not pass verification after the action")
 
 
 def _default_consent_prompt(message: str) -> bool:
-    answer = input(f"{message} [y/N] ").strip().lower()
-    return answer in {"y", "yes"}
+    return input(f"{message} [y/N] ").strip().lower() in {"y", "yes"}
 
 
 def run_poll_loop(settings: EndpointSettings, *, interactive: bool = False) -> None:
     client = ControlClient(settings)
     while True:
-        task = client.poll_task()
-        if task is not None:
-            result = execute_task(task, settings, interactive=interactive)
-            client.submit_result(task.task_id, result)
+        try:
+            task = client.poll_task()
+            if task is not None:
+                client.submit_result(task.task_id, execute_task(task, settings, interactive=interactive))
+        except Exception as exc:
+            print(f"Endpoint polling error: {type(exc).__name__}: {exc}")
         time.sleep(settings.poll_interval_seconds)
