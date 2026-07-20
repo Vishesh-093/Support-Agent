@@ -22,6 +22,7 @@ class TaskStatus(StrEnum):
     CONSENT_REQUIRED = "consent_required"
     DECLINED = "declined"
     EXPIRED = "expired"
+    CANCELLED = "cancelled"
 
 
 class RegisterDeviceRequest(BaseModel):
@@ -29,10 +30,20 @@ class RegisterDeviceRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=120)
 
 
-class RegisterDeviceResponse(BaseModel):
+class DeviceCredentialResponse(BaseModel):
     device_id: str
     device_secret: str
-    warning: str = "Store this secret securely. It is shown only during registration."
+    secret_version: int
+    warning: str = "Store this secret securely. It is shown only now."
+
+
+class DeviceView(BaseModel):
+    device_id: str
+    display_name: str
+    secret_version: int
+    revoked: bool
+    created_at: datetime
+    last_seen_at: datetime | None = None
 
 
 class CreateTaskRequest(BaseModel):
