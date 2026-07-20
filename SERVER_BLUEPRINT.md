@@ -5,167 +5,171 @@
 ```text
 IT administrator
     |
-    | Bearer admin token
+    | bearer token
     v
 Support-Agent control server
     |
-    | queued allowlisted task
-    | HMAC-signed with device secret
+    | fixed allowlisted task + HMAC signature
     v
 Outbound endpoint poller on user PC
     |
-    | validates signature, target, expiry and parameters
+    | validates device, expiry, nonce, signature and parameters
     v
-Restricted local action executor
+Restricted endpoint executor
     |
-    | structured result signed on return
+    | signed structured result
     v
-Control server SQLite audit store
+SQLite audit store
 ```
 
-User PCs do not expose inbound management ports. Each endpoint initiates outbound HTTPS requests to the control server.
+User computers expose no inbound management port. Each endpoint initiates outbound HTTPS polling.
 
-## Current allowlisted actions
+## AI firewall
 
 ```text
-network_snapshot   read-only, automatic
-ping_host          read-only, automatic
-dns_lookup         read-only, automatic
-flush_dns          Windows only, user consent required
+Local/external model
+      |
+      | explanation request containing verified evidence
+      v
+Advisor adapter
+      |
+      +-- cannot create tasks
+      +-- cannot call endpoint tools
+      +-- cannot submit commands
+      +-- external mode redacts private IPs and selected fields
 ```
 
-There is no raw command, script, PowerShell, shell, file-browser, remote-desktop or unrestricted server-access action.
+Models explain evidence and preselected guides only. Task creation remains inside the deterministic policy broker.
 
-## Security firewall
+## Current task allowlist
 
-The policy broker rejects:
+```text
+network_snapshot   automatic read-only
+ping_host          automatic read-only
+dns_lookup         automatic read-only
+flush_dns          Windows only, interactive consent required
+```
 
-- unknown action IDs;
-- unexpected parameters;
-- URLs, paths, whitespace and shell metacharacters in host targets;
+There is no raw command, shell, PowerShell, remote desktop, file browser, registry editor, software installer or unrestricted server-access task.
+
+## Device identities
+
+The database stores a random salt and secret version, not the endpoint secret itself. The server derives each device secret with HMAC from:
+
+```text
+server master key + device ID + random salt + secret version
+```
+
+Rotation changes the salt and version, immediately invalidating the old endpoint secret. Devices can also be revoked or reactivated.
+
+## Request security
+
+Every endpoint request signs:
+
+```text
+HTTP method
+request path
+timestamp
+random nonce
+SHA-256 request-body digest
+```
+
+The server rejects:
+
+- invalid signatures;
+- timestamps outside the allowed clock window;
+- reused nonces;
+- revoked or unknown devices;
+- altered task payloads;
 - expired tasks;
-- tasks signed for another device;
-- task payloads changed after signing;
-- requests outside the accepted clock-skew window;
-- remote plain-HTTP endpoint connections unless explicitly enabled for development.
+- unexpected parameters;
+- hostnames containing URLs, paths or shell metacharacters.
 
-Each registered device receives an independent random secret. The secret signs both task envelopes and endpoint HTTP requests.
+## Internet firewall
 
-## Consent boundary
+The optional documentation fetcher permits only explicitly allowlisted HTTPS hosts. Before connecting, it resolves the host and rejects private, loopback, link-local and reserved addresses. Redirects are validated again, response MIME types are restricted and downloads have a fixed maximum size.
 
-Read-only checks may execute automatically. `flush_dns` requires an interactive endpoint session. A background endpoint returns `consent_required` rather than executing it silently.
+## Server monitoring
 
-The DNS action follows:
+Server health checks use a local administrator-maintained registry. The model and endpoint cannot supply arbitrary server URLs. Each registry entry contains an ID, an approved credential-free HTTPS health URL, expected status and timeout.
+
+## Consent and verification
+
+Read-only checks may run automatically. `flush_dns` returns `consent_required` when the endpoint is running without an interactive user session.
 
 ```text
-DNS test before action
+DNS check before action
     |
     +-- passed --> action not needed
     |
-    +-- failed --> request user consent
+    +-- failed --> user consent
                       |
-                      +-- declined --> stop and report
+                      +-- denied --> stop and record
                       |
-                      +-- approved --> run fixed ipconfig /flushdns arguments
+                      +-- approved --> fixed ipconfig /flushdns arguments
                                            |
                                            v
-                                      DNS test after action
+                                      DNS check afterward
                                            |
                                            +-- passed --> verified fixed
                                            +-- failed --> escalate
 ```
 
-A successful command return code alone is not treated as proof of repair.
+A zero command return code alone is never considered proof of repair.
 
-## Server configuration
+## Local test deployment
 
-Required environment variables:
+Required server environment variables:
 
 ```text
 SUPPORT_ADMIN_TOKEN
 SUPPORT_BOOTSTRAP_TOKEN
+SUPPORT_MASTER_KEY
 ```
 
-Optional:
+For direct localhost testing only:
 
 ```text
-SUPPORT_CONTROL_DB=support-control.db
-SUPPORT_ALLOW_HTTP=1   # local development only
+SUPPORT_ALLOW_HTTP=1
 ```
 
-Run:
+Start directly:
 
 ```text
 support-agent-server --host 127.0.0.1 --port 8765
 ```
 
-Place the server behind a TLS reverse proxy before using it over a network.
+Or copy `.env.example` to `.env` and run:
 
-## Endpoint registration
+```text
+docker compose up --build
+```
+
+The compose profile binds the server only to `127.0.0.1`, runs as a non-root user, drops Linux capabilities, uses a read-only root filesystem and persists the audit database in a named volume.
+
+## Endpoint enrollment
 
 ```text
 support-agent-endpoint register \
-  --server-url https://support.company.example \
-  --device-id laptop-001 \
-  --display-name "Reception Laptop 1" \
-  --bootstrap-token <one-time-bootstrap-token>
+  --server-url http://127.0.0.1:8765 \
+  --device-id test-pc-001 \
+  --display-name "Test PC" \
+  --bootstrap-token <token> \
+  --allow-http
 ```
 
-Store the returned values securely as:
-
-```text
-SUPPORT_SERVER_URL
-SUPPORT_DEVICE_ID
-SUPPORT_DEVICE_SECRET
-```
-
-Run one polling cycle:
-
-```text
-support-agent-endpoint once
-```
-
-Run continuously:
-
-```text
-support-agent-endpoint poll
-```
-
-Use `--interactive` only on a visible user session when consent-required actions should be offered.
-
-## Administrative task example
-
-Create a task with an authenticated HTTP request:
-
-```text
-POST /v1/admin/tasks
-Authorization: Bearer <admin-token>
-Content-Type: application/json
-
-{
-  "device_id": "laptop-001",
-  "action": "network_snapshot",
-  "parameters": {
-    "domain": "example.com",
-    "internet_target": "1.1.1.1"
-  },
-  "ttl_seconds": 300
-}
-```
-
-The endpoint receives only the registered action and validated parameters.
+The credential is saved under `~/.support-agent/endpoint.json` with restrictive permissions where supported.
 
 ## Production hardening still required
 
-Before company deployment:
+Before organizational deployment:
 
-1. Store device secrets in an operating-system key store or secrets manager, not plain environment files.
-2. Use TLS certificates and preferably mutual TLS.
-3. Replace static admin tokens with authenticated users, roles and short-lived sessions.
-4. Add device revocation and secret rotation.
-5. Encrypt sensitive database fields at rest.
-6. Add server rate limiting and alerting.
-7. Add signed software updates and package integrity verification.
-8. Run a threat model and independent security review.
+1. Put the server behind TLS or mutual TLS.
+2. Store endpoint secrets in Windows Credential Manager, Keychain or a Linux secret service.
+3. Replace static administrator tokens with authenticated identities, roles and short-lived sessions.
+4. Add rate limiting and security alerting.
+5. Encrypt backups and sensitive database fields.
+6. Build signed Windows/Linux installers and signed update packages.
+7. Complete a formal threat model, penetration test and independent security review.
 
-This milestone is a secure prototype, not yet a production remote-management platform.
+Version 0.4 is ready for controlled local testing, not unrestricted production deployment.
