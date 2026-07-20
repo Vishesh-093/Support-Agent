@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from support_agent.control.endpoint import EndpointSettings
 from support_agent.control.models import ActionId, SignedTask, TaskResultSubmission, TaskStatus
+from support_agent.guides import build_teaching_plan as build_real_teaching_plan
 from support_agent.models import (
     Diagnosis,
     DiagnosisCode,
@@ -71,7 +72,11 @@ def test_standalone_console_renders() -> None:
     assert "Run local diagnosis" in response.text
 
 
-def test_verified_guide_and_local_image_are_rendered() -> None:
+def test_verified_guide_and_local_image_are_rendered(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "support_agent.user_ui.build_teaching_plan",
+        lambda code: build_real_teaching_plan(code, os_name="windows", os_version="11"),
+    )
     app = create_user_app(start_background=False)
     app.state.console.last_report = sample_report()
     with TestClient(app) as client:
@@ -90,7 +95,8 @@ def test_form_actions_require_csrf_token() -> None:
     assert response.status_code == 403
 
 
-def test_user_can_approve_a_pending_action() -> None:
+def test_user_can_approve_a_pending_action(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
     settings = EndpointSettings(
         server_url="http://127.0.0.1:8765",
         device_id="device-001",
@@ -125,7 +131,8 @@ def test_user_can_approve_a_pending_action() -> None:
     assert fake_client.submissions[0][1].status == TaskStatus.COMPLETED
 
 
-def test_user_can_decline_a_pending_action() -> None:
+def test_user_can_decline_a_pending_action(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
     settings = EndpointSettings(
         server_url="http://127.0.0.1:8765",
         device_id="device-001",
