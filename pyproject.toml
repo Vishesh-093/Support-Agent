@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "support-agent"
-version = "0.3.0"
-description = "Evidence-first local IT support, teaching and secure server-to-endpoint control"
+version = "0.4.0"
+description = "Evidence-first IT support, verified coaching and secure server-to-endpoint control"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115,<1",
@@ -15,6 +15,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+  "httpx>=0.27,<1",
   "pytest>=8,<9",
 ]
 
@@ -22,6 +23,10 @@ dev = [
 support-agent = "support_agent.cli:main"
 support-agent-server = "support_agent.control.server_cli:main"
 support-agent-endpoint = "support_agent.control.endpoint_cli:main"
+support-agent-admin = "support_agent.control.admin_cli:main"
+
+[tool.setuptools.packages.find]
+include = ["support_agent*"]
 
 [tool.setuptools.package-data]
 support_agent = [
