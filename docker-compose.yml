@@ -1,0 +1,24 @@
+services:
+  support-agent-server:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8765:8765"
+    environment:
+      SUPPORT_ADMIN_TOKEN: ${SUPPORT_ADMIN_TOKEN}
+      SUPPORT_BOOTSTRAP_TOKEN: ${SUPPORT_BOOTSTRAP_TOKEN}
+      SUPPORT_MASTER_KEY: ${SUPPORT_MASTER_KEY}
+      SUPPORT_CONTROL_DB: /data/support-control.db
+      SUPPORT_ALLOW_HTTP: "1"
+    volumes:
+      - support-agent-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  support-agent-data:
