@@ -1,0 +1,8 @@
+[
+  {
+    "id": "public-example",
+    "url": "https://example.com/",
+    "expected_status": 200,
+    "timeout_seconds": 5
+  }
+]
