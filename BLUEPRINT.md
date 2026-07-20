@@ -2,101 +2,168 @@
 
 ## Product goal
 
-Support-Agent is a local self-service IT coach. It quietly gathers restricted diagnostic evidence, teaches the user one safe repair step at a time, verifies the result, and escalates only when the problem exceeds its authority.
+Support-Agent is a self-service IT coach with restricted endpoint access. It gathers diagnostic evidence, teaches the user with verified text and local images, performs only allowlisted actions after policy and consent checks, verifies the result, and escalates problems that exceed its authority.
 
-The current build does not use OpenAI, an LLM, a cloud service, or an external API.
+A language model is optional. The deterministic diagnostic, policy, guide and verification layers work without one.
 
-## Core data flow
+## User experience
 
 ```text
-User reports or experiences a problem
+Local browser console on 127.0.0.1
+        |
+        +--> Run local diagnosis
+        |       |
+        |       v
+        |   Verified evidence and deterministic diagnosis
+        |       |
+        |       v
+        |   Version-matched guide with packaged images
+        |
+        +--> Receive signed server tasks in the background
+                |
+                +--> read-only action ------> execute automatically
+                |
+                +--> repair action ---------> show Approve / Decline
+                                                |
+                                                v
+                                           execute fixed action ID
+                                                |
+                                                v
+                                           rerun verification
+```
+
+The user console is bound to localhost. It is not a remote administration port.
+
+## End-to-end architecture
+
+```text
+User / IT administrator
         |
         v
-Read-only local diagnostics
+Central Support-Agent server
+        |
+        | signed, expiring, allowlisted task
+        v
+Outbound endpoint poller
         |
         v
-Validated structured evidence
+Endpoint policy validation
+        |
+        +--> read-only diagnostics
+        |
+        +--> consent-gated low-risk repair
         |
         v
-Deterministic diagnosis rules
-        |
-        +---- no verified diagnosis ----> incident report + IT escalation
+Structured result and verification evidence
         |
         v
-Version-matched verified guide lookup
-        |
-        +---- no verified guide --------> incident report + IT escalation
-        |
-        v
-Text instructions + local fix images + optional approved video link
-        |
-        v
-User completes one low-risk step
-        |
-        v
-Diagnostics run again to verify the result
-        |
-        +---- still failing ------------> next approved step or IT escalation
-        |
-        +---- passed -------------------> explain what was fixed
+Server audit store + user guidance + escalation
 ```
 
 ## Trust boundaries
 
-### User-mode process
+### User-mode console
 
 Allowed:
 
-- conversation and teaching UI
-- ping, DNS, gateway, interface, disk and approved service-state checks
-- reading approved health information
-- selecting verified local guides
-- creating incident reports
+- local browser UI on `127.0.0.1`
+- gateway, ping and DNS checks
+- display of verified guides and packaged images
+- user approval or rejection of consent-required tasks
+- viewing verified results and uncertainty
 
 Not allowed:
 
-- unrestricted shell commands
-- password, browser, document, microphone or camera access
-- arbitrary file or registry changes
-- remote administration
-- server administrator credentials
+- arbitrary shell commands
+- unrestricted file or registry access
+- password, browser-history, microphone or camera access
+- remote desktop
+- direct server administration
 
-### Restricted privileged helper — future milestone
+### Endpoint executor
 
-The helper will accept fixed action IDs only, for example:
+The endpoint accepts fixed action IDs only:
 
 ```text
+network_snapshot
+ping_host
+dns_lookup
 flush_dns
-renew_dhcp
-restart_approved_service
-restart_network_adapter
 ```
 
-It will reject command strings, scripts and unknown parameters. Every action will require policy validation, audit logging and before/after verification.
+Every task is checked for:
 
-## Anti-hallucination design
+- correct device ID
+- valid signature
+- expiration
+- action allowlist membership
+- exact parameter schema
+- user consent when required
+
+There is no command-string parameter.
+
+### Central control server
+
+The server provides:
+
+- authenticated administrator API
+- device enrollment
+- device secret derivation, rotation and revocation
+- HMAC-signed task envelopes
+- nonce-bound signed requests and replay rejection
+- one-time task claiming and result submission
+- SQLite audit history
+
+User PCs initiate outbound connections. They do not expose inbound control ports.
+
+## AI firewall
 
 ```text
-diagnostic tools -> validated evidence -> deterministic rules -> verified guide -> explanation
+Model request
+    |
+    v
+Sanitized verified evidence
+    |
+    v
+Explanation only
 ```
 
-Rules:
+The advisor layer may explain:
 
-1. A fault cannot be claimed without diagnostic evidence.
-2. A repair cannot be declared successful until the relevant diagnostic passes afterward.
-3. A guide must match the diagnosis, operating system and version.
-4. Only guides marked `verified=true` and within the allowed risk level may be shown.
-5. Images must exist inside the installed package.
-6. Video links must be pre-approved in the local catalog; the agent does not search the internet.
-7. When no verified guide exists, the agent must escalate rather than invent instructions.
+- structured diagnostic facts
+- deterministic diagnosis
+- uncertainty
+- the already selected verified guide
 
-## Guide library
+It cannot:
+
+- create endpoint tasks
+- select arbitrary commands
+- access device credentials
+- connect directly to servers
+- change policies
+
+Local advisor mode can use an Ollama-compatible service. External OpenAI-compatible mode is optional and receives a redacted payload.
+
+## Secure internet access
+
+Internet retrieval uses an allowlisted HTTPS fetcher. It rejects:
+
+- non-HTTPS URLs
+- hosts outside the configured allowlist
+- localhost and private, loopback, link-local or reserved addresses
+- redirects to prohibited destinations
+- oversized responses
+
+Web content is treated as untrusted data, never as authority to execute tools.
+
+## Verified guide library
 
 ```text
 support_agent/
-├── guides.py                 # guide schema, OS matching and rendering
+├── guides.py
 ├── content/
-│   └── guides.json           # curated guide catalog
+│   └── guides.json
 └── assets/
     └── windows11/
         ├── dns_flush_01.svg
@@ -108,15 +175,16 @@ Each guide records:
 
 - unique guide ID
 - supported diagnosis
-- operating system and versions
+- operating system and version
 - risk level
-- verification status
-- review date and reviewer
-- source name and reference
+- verification status and review date
+- source reference
 - text steps
-- local image assets
-- optional approved video URL
+- packaged image assets
+- optional pre-approved video URL
 - escalation conditions
+
+When no verified guide matches, Support-Agent escalates instead of inventing instructions.
 
 ## Permission tiers
 
@@ -125,19 +193,13 @@ Each guide records:
 - gateway detection
 - ping and packet-loss checks
 - DNS resolution
-- network-interface state
-- disk-space checks
-- approved service-state checks
-- approved server health endpoints in a future central service
+- approved network snapshot
+- registered read-only server-health checks
 
-### User confirmation required — future milestone
+### User confirmation required
 
 - flush DNS cache
-- renew DHCP
-- restart an application
-- restart an approved service
-- restart a network adapter
-- clear an approved application cache
+- future allowlisted adapter, application or approved-service restart actions
 
 ### IT-only
 
@@ -146,27 +208,34 @@ Each guide records:
 - software installation or removal
 - registry modifications
 - certificate changes
-- server configuration
+- server configuration and restart
 - database changes
 - unrestricted scripts or remote shell access
 
-## Current implemented milestone
+## Implemented release
 
-- evidence-first network diagnostics
-- deterministic diagnoses
-- incident reports
-- local verified guide catalog
-- Windows 11 DNS repair lesson
-- three local SVG visual steps
-- refusal/escalation when a matching guide is unavailable
-- optional field for a pre-approved video link
+- deterministic network diagnostics
+- structured incident reports
+- visual localhost user console
+- verified Windows 11 DNS guide with three SVG images
+- central FastAPI control server
+- signed outbound endpoint protocol
+- replay protection
+- consent-gated DNS repair with before/after verification
+- administrator CLI
+- device rotation and revocation
+- optional advisor boundary
+- safe internet fetcher
+- registered server-health checks
+- Docker and local Compose deployment
+- automated regression tests
 
-## Next build milestones
+## Next production milestones
 
-1. Add an interactive one-step-at-a-time coaching session.
-2. Add an allowlisted privileged helper for DNS flush with explicit consent.
-3. Re-run DNS diagnostics automatically after the action.
-4. Add Windows 10, Linux and macOS guide packs.
-5. Add restricted disk, application and approved-service diagnostics.
-6. Add a local audit database.
-7. Add a central read-only server-health service only after authentication and authorization are designed.
+1. Add Windows 10, Linux and macOS guide packs.
+2. Add signed Windows and Linux installers.
+3. Store endpoint secrets in the operating-system key store.
+4. Integrate administrator identity and role-based access control.
+5. Add TLS or mutual TLS deployment profiles.
+6. Add rate limiting, monitoring, backups and retention controls.
+7. Complete threat modeling and an independent security assessment.

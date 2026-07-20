@@ -38,6 +38,7 @@ jobs:
       - name: Run CLI smoke tests
         run: |
           support-agent --help
+          support-agent-user --help
           support-agent-server --help
           support-agent-endpoint --help
           support-agent-admin --help
