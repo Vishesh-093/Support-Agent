@@ -10,6 +10,7 @@ Administrator -> authenticated control API
 Control server -> signed allowlisted tasks
 Endpoint -> outbound HTTPS polling
 Endpoint executor -> fixed action IDs only
+User console -> localhost-only visual guidance and consent
 ```
 
 The application has no arbitrary shell, PowerShell, remote desktop, file browser, registry editor or unrestricted server-access function.
@@ -18,45 +19,89 @@ The application has no arbitrary shell, PowerShell, remote desktop, file browser
 
 Python 3.12 or newer is required.
 
-```bash
-python -m venv .venv
-```
+### Windows PowerShell
 
-Activate the environment, then:
-
-```bash
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[dev]"
 pytest
 ```
 
-## Local standalone test
+### Linux or macOS
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+pytest
+```
+
+## Launch the visual user app
+
+```bash
+support-agent-user
+```
+
+The browser opens at `http://127.0.0.1:8770`. The interface is bound to the local computer only.
+
+Without endpoint registration, the app runs in standalone mode. Press **Run local diagnosis** to perform gateway, internet and DNS checks. When a matching verified guide exists, the interface displays the packaged step images. It does not invent a video when no approved video is registered.
+
+## Local standalone CLI test
 
 ```bash
 support-agent --os-name windows --os-version 11
 ```
 
-The standalone mode runs gateway, internet and DNS diagnostics, selects only verified local guides, prints the packaged image paths and saves unresolved incidents under `incidents/`.
+The standalone CLI runs gateway, internet and DNS diagnostics, selects only verified local guides, prints the packaged image paths and saves unresolved incidents under `incidents/`.
 
-## Start a local control server
+# Central server test
 
-Generate three strong values and set:
+The server test uses three terminals: server, administrator and user app.
+
+## 1. Start the local control server
+
+Generate three strong values.
+
+### Windows PowerShell
+
+```powershell
+$env:SUPPORT_ADMIN_TOKEN="replace-with-a-long-random-admin-token"
+$env:SUPPORT_BOOTSTRAP_TOKEN="replace-with-a-long-random-bootstrap-token"
+$env:SUPPORT_MASTER_KEY="replace-with-at-least-32-random-characters"
+$env:SUPPORT_ALLOW_HTTP="1"
+support-agent-server --host 127.0.0.1 --port 8765
+```
+
+### Linux or macOS
 
 ```bash
 export SUPPORT_ADMIN_TOKEN="replace-with-a-long-random-admin-token"
 export SUPPORT_BOOTSTRAP_TOKEN="replace-with-a-long-random-bootstrap-token"
 export SUPPORT_MASTER_KEY="replace-with-at-least-32-random-characters"
 export SUPPORT_ALLOW_HTTP=1
-```
-
-Then run:
-
-```bash
 support-agent-server --host 127.0.0.1 --port 8765
 ```
 
 `SUPPORT_ALLOW_HTTP=1` is only for localhost testing. Use HTTPS in any network deployment.
 
-## Register an endpoint
+## 2. Register the user PC
+
+Run this in a second terminal using the same bootstrap token.
+
+### Windows PowerShell
+
+```powershell
+$env:SUPPORT_BOOTSTRAP_TOKEN="replace-with-a-long-random-bootstrap-token"
+support-agent-endpoint register `
+  --server-url http://127.0.0.1:8765 `
+  --device-id test-pc-001 `
+  --display-name "Test PC" `
+  --bootstrap-token $env:SUPPORT_BOOTSTRAP_TOKEN `
+  --allow-http
+```
+
+### Linux or macOS
 
 ```bash
 support-agent-endpoint register \
@@ -69,17 +114,37 @@ support-agent-endpoint register \
 
 The endpoint secret is saved under `~/.support-agent/endpoint.json` with restrictive file permissions where supported.
 
-## Create and run a task
+Now start the visual user app:
 
 ```bash
+support-agent-user
+```
+
+After registration, the app polls the server in the background. Read-only tasks run automatically. Consent-required tasks appear as **Approve** and **Decline** buttons.
+
+## 3. Send a task from the administrator terminal
+
+Set the same administrator token used by the server.
+
+### Windows PowerShell
+
+```powershell
+$env:SUPPORT_ADMIN_TOKEN="replace-with-a-long-random-admin-token"
+support-agent-admin create-task `
+  --device-id test-pc-001 `
+  --action network_snapshot
+```
+
+### Linux or macOS
+
+```bash
+export SUPPORT_ADMIN_TOKEN="replace-with-a-long-random-admin-token"
 support-agent-admin create-task \
   --device-id test-pc-001 \
   --action network_snapshot
-
-support-agent-endpoint once
-
-support-agent-admin list-tasks --device-id test-pc-001
 ```
+
+The user app should automatically receive the task and show the resulting diagnosis.
 
 Consent-required DNS repair:
 
@@ -88,14 +153,15 @@ support-agent-admin create-task \
   --device-id test-pc-001 \
   --action flush_dns \
   --domain example.com
-
-support-agent-endpoint once --interactive
 ```
 
-## Device lifecycle
+The repair does not run silently. It waits in the user app for approval, executes the fixed allowlisted action, and verifies DNS afterward.
+
+## Administration
 
 ```bash
 support-agent-admin list-devices
+support-agent-admin list-tasks --device-id test-pc-001
 support-agent-admin rotate-secret test-pc-001
 support-agent-admin revoke test-pc-001
 support-agent-admin activate test-pc-001
