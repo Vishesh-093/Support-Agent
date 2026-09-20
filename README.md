@@ -2,7 +2,9 @@
 
 Support-Agent is an evidence-first self-service IT support system. A user describes the problem in plain language, the endpoint runs restricted diagnostics, attempts only approved low-risk repairs with consent, verifies the result, and automatically creates a clear IT ticket when self-service cannot continue safely.
 
-## User flow
+## Desktop user experience
+
+The primary user interface is now a native Qt desktop application.
 
 ```text
 User describes problem
@@ -13,21 +15,19 @@ Deterministic diagnosis
         ↓
 Verified repair available?
   ├─ yes → ask permission → run allowlisted fix → verify again
-  │          ├─ verified fixed → close self-service request
+  │          ├─ verified fixed → show success
   │          └─ not verified → create ticket automatically
   └─ no  → explain why automation stopped → create ticket automatically
 ```
 
-A generated ticket includes:
+The desktop app has four views:
 
-- the user request;
-- verified diagnostic evidence;
-- the diagnosis and confidence;
-- attempted actions;
-- the exact reason Support-Agent stopped;
-- a bounded, redacted error log;
-- a clear IT-facing summary;
-- forwarding status.
+- **Support** — plain-language request, status and verified repair guidance;
+- **Evidence** — diagnostic facts separated from diagnosis;
+- **Ticket** — ticket ID, stop reason, IT-facing summary and bounded error log;
+- **Connection** — endpoint/server state and the current security boundary.
+
+The older localhost browser portal remains available as a fallback/debug surface through `support-agent-web`.
 
 ## Security model
 
@@ -37,12 +37,12 @@ Administrator -> authenticated control API
 Control server -> signed allowlisted tasks
 Endpoint -> outbound HTTPS polling
 Endpoint executor -> fixed action IDs only
-User portal -> localhost-only solve / consent / ticket display
+Desktop GUI -> user request / evidence / consent / ticket display
 ```
 
 The application has no arbitrary shell, PowerShell, remote desktop, unrestricted file browser, registry editor or unrestricted server-access function.
 
-## Install for testing
+## Install for source testing
 
 Python 3.12 or newer is required.
 
@@ -51,8 +51,11 @@ Python 3.12 or newer is required.
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[dev]"
+python -m pip install -e ".[dev,build]"
+$env:QT_QPA_PLATFORM="offscreen"
 pytest
+Remove-Item Env:QT_QPA_PLATFORM
+support-agent-user
 ```
 
 ### Linux or macOS
@@ -60,46 +63,51 @@ pytest
 ```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -e ".[dev]"
-pytest
-```
-
-## Test the self-service user portal
-
-```bash
+python -m pip install -e ".[dev,build]"
+QT_QPA_PLATFORM=offscreen pytest
 support-agent-user
 ```
 
-Open `http://127.0.0.1:8770` if the browser does not open automatically.
+`support-agent-user` and `support-agent-desktop` launch the native app.
 
-Type a problem such as:
+## Build the Windows desktop package
 
-```text
-Wi-Fi says connected but websites will not open.
+From the repository root in PowerShell:
+
+```powershell
+.\scripts\build_windows.ps1
 ```
 
-Press **Solve my issue**.
+The build process runs tests, creates the native PyInstaller package, verifies the executable, creates a portable ZIP and writes a SHA-256 checksum.
 
-The portal will show:
+Expected output:
 
-- what it verified;
-- what diagnosis is supported by the evidence;
-- any verified repair guide and images;
-- an approval button if a safe repair is available;
-- whether the follow-up test proved the issue was fixed;
-- otherwise, the exact reason it could not continue;
-- the error log attached to the ticket;
-- the generated ticket ID and IT summary.
+```text
+dist/
+├── Support-Agent/
+│   ├── Support-Agent.exe
+│   └── runtime files...
+├── Support-Agent-windows-x64.zip
+└── Support-Agent-windows-x64.sha256
+```
 
-Without server registration, unresolved tickets are saved under `~/.support-agent/tickets/` instead of being lost.
+See `DESKTOP_BUILD.md` for the complete GUI development, packaging and acceptance process.
+
+## Standalone behavior
+
+Without endpoint registration, Support-Agent still runs the self-service solver locally. Unresolved tickets are preserved under:
+
+```text
+~/.support-agent/tickets/
+```
+
+The user still sees the exact reason automation stopped instead of receiving an invented fix.
 
 # Central server test
 
-The server test uses three terminals: server, administrator and user portal.
+The full server test uses three components: control server, registered endpoint and desktop app.
 
 ## 1. Start the local control server
-
-Generate three strong values.
 
 ### Windows PowerShell
 
@@ -111,21 +119,9 @@ $env:SUPPORT_ALLOW_HTTP="1"
 support-agent-server --host 127.0.0.1 --port 8765
 ```
 
-### Linux or macOS
-
-```bash
-export SUPPORT_ADMIN_TOKEN="replace-with-a-long-random-admin-token"
-export SUPPORT_BOOTSTRAP_TOKEN="replace-with-a-long-random-bootstrap-token"
-export SUPPORT_MASTER_KEY="replace-with-at-least-32-random-characters"
-export SUPPORT_ALLOW_HTTP=1
-support-agent-server --host 127.0.0.1 --port 8765
-```
-
-`SUPPORT_ALLOW_HTTP=1` is only for localhost testing. Use HTTPS in any network deployment.
+`SUPPORT_ALLOW_HTTP=1` is only for localhost testing. Use HTTPS in network deployments.
 
 ## 2. Register the user PC
-
-### Windows PowerShell
 
 ```powershell
 $env:SUPPORT_BOOTSTRAP_TOKEN="replace-with-a-long-random-bootstrap-token"
@@ -137,32 +133,19 @@ support-agent-endpoint register `
   --allow-http
 ```
 
-### Linux or macOS
+The endpoint credential is stored under `~/.support-agent/endpoint.json` with restrictive file permissions where supported.
 
-```bash
-support-agent-endpoint register \
-  --server-url http://127.0.0.1:8765 \
-  --device-id test-pc-001 \
-  --display-name "Test PC" \
-  --bootstrap-token "$SUPPORT_BOOTSTRAP_TOKEN" \
-  --allow-http
-```
+Launch the desktop app:
 
-The endpoint secret is saved under `~/.support-agent/endpoint.json` with restrictive file permissions where supported.
-
-Now launch:
-
-```bash
+```powershell
 support-agent-user
 ```
 
-The portal will poll the server in the background. Read-only IT tasks can run automatically. Consent-required actions appear to the user before execution.
+The app automatically detects the endpoint configuration and uses the signed server channel.
 
 ## 3. Automatic ticketing
 
-When the self-service solver reaches a policy boundary, has no verified repair, or a repair fails verification, the registered endpoint automatically submits a ticket to the control server.
-
-View tickets:
+When the solver reaches a policy boundary, has no verified repair, or a repair fails verification, the registered endpoint submits a structured ticket to the control server automatically.
 
 ```bash
 support-agent-admin list-tickets
@@ -170,7 +153,7 @@ support-agent-admin list-tickets --device-id test-pc-001
 support-agent-admin ticket ticket-xxxxxxxxxxxx
 ```
 
-Update lifecycle:
+Lifecycle updates:
 
 ```bash
 support-agent-admin ticket-status ticket-xxxxxxxxxxxx acknowledged
@@ -178,15 +161,15 @@ support-agent-admin ticket-status ticket-xxxxxxxxxxxx resolved
 support-agent-admin ticket-status ticket-xxxxxxxxxxxx closed
 ```
 
-Retry forwarding:
+Retry email forwarding:
 
 ```bash
 support-agent-admin forward-ticket ticket-xxxxxxxxxxxx
 ```
 
-## 4. Optional automatic email forwarding to IT
+## Optional automatic email forwarding to IT
 
-Ticket storage works without email configuration. To forward each new ticket automatically, configure the server process:
+Ticket storage works without email. To forward each new ticket automatically, configure the server process:
 
 ```text
 SUPPORT_TICKET_EMAIL=it@example.com
@@ -197,7 +180,7 @@ SUPPORT_SMTP_USERNAME=...
 SUPPORT_SMTP_PASSWORD=...
 ```
 
-The email contains a concise IT summary and the bounded redacted error log. SMTP credentials are never included in the ticket.
+SMTP credentials remain server-side and are never written into tickets.
 
 ## Administrator tasks
 
@@ -212,7 +195,7 @@ support-agent-admin activate test-pc-001
 
 ## Optional advisor models
 
-Default behavior is deterministic and offline. A local or external model can be enabled only for explaining already verified evidence; it cannot create or execute endpoint tools.
+Default behavior is deterministic and offline. A local or external model can be enabled only to explain already verified evidence; it cannot create or execute endpoint tools.
 
 Local Ollama-compatible mode:
 
@@ -220,7 +203,6 @@ Local Ollama-compatible mode:
 export SUPPORT_ADVISOR=ollama
 export SUPPORT_MODEL_URL=http://127.0.0.1:11434
 export SUPPORT_MODEL_NAME=your-installed-model
-support-agent
 ```
 
 External OpenAI-compatible mode:
@@ -230,11 +212,10 @@ export SUPPORT_ADVISOR=openai_compatible
 export SUPPORT_MODEL_URL=https://your-approved-provider.example
 export SUPPORT_MODEL_NAME=approved-model
 export SUPPORT_MODEL_API_KEY=secret
-support-agent
 ```
 
 External mode redacts private IP addresses and selected device fields.
 
 ## Production status
 
-This release is intended for controlled testing. Before company deployment, add organization TLS or mutual TLS, OS key-store integration for endpoint secrets, real administrator identities and roles, rate limiting, database backup/encryption, signed installers, monitoring/retention policy, and an independent security assessment.
+The desktop build is intended for controlled endpoint testing. Before company deployment, add code signing, a signed Windows installer, organization TLS or mutual TLS, OS key-store integration for endpoint secrets, real administrator identities and roles, rate limiting, database backup/encryption, monitoring/retention policy and an independent security assessment.

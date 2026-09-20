@@ -16,7 +16,9 @@ jobs:
   test-python-312:
     name: Python 3.12 tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -39,6 +41,8 @@ jobs:
         run: |
           support-agent --help
           support-agent-user --help
+          support-agent-desktop --help
+          support-agent-web --help
           support-agent-server --help
           support-agent-endpoint --help
           support-agent-admin --help
@@ -46,7 +50,9 @@ jobs:
   test-python-313:
     name: Python 3.13 tests
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -65,3 +71,7 @@ jobs:
         run: python -m compileall -q support_agent
       - name: Run tests
         run: python -m pytest -q
+      - name: Desktop CLI smoke test
+        run: |
+          support-agent-user --help
+          support-agent-web --help
