@@ -2,75 +2,120 @@
 
 ## Product goal
 
-Support-Agent is a self-service IT coach with restricted endpoint access. It gathers diagnostic evidence, teaches the user with verified text and local images, performs only allowlisted actions after policy and consent checks, verifies the result, and escalates problems that exceed its authority.
+Support-Agent is a self-service IT coach with restricted endpoint access. A user describes the problem, the agent gathers evidence, attempts only verified low-risk repairs, verifies the outcome, and automatically creates a clear IT ticket when it reaches a policy, evidence or repair boundary.
 
-A language model is optional. The deterministic diagnostic, policy, guide and verification layers work without one.
+A language model is optional. Diagnostics, policy enforcement, ticket construction and verification work without one.
 
 ## User experience
 
 ```text
-Local browser console on 127.0.0.1
+Local browser portal on 127.0.0.1
         |
-        +--> Run local diagnosis
-        |       |
-        |       v
-        |   Verified evidence and deterministic diagnosis
-        |       |
-        |       v
-        |   Version-matched guide with packaged images
+        v
+User enters: "What is not working?"
         |
-        +--> Receive signed server tasks in the background
-                |
-                +--> read-only action ------> execute automatically
-                |
-                +--> repair action ---------> show Approve / Decline
-                                                |
-                                                v
-                                           execute fixed action ID
-                                                |
-                                                v
-                                           rerun verification
+        v
+Restricted diagnostics
+        |
+        v
+Deterministic diagnosis
+        |
+        +--> verified low-risk repair exists
+        |         |
+        |         v
+        |     Ask user consent
+        |         |
+        |         v
+        |     Execute fixed action ID
+        |         |
+        |         v
+        |     Rerun verification
+        |         |
+        |         +--> verified fixed ---> show success
+        |         |
+        |         +--> verification fails
+        |                    |
+        |                    v
+        |              Auto-create ticket
+        |
+        +--> no verified repair / insufficient evidence / unsupported issue
+                              |
+                              v
+                        Explain why stopped
+                              |
+                              v
+                        Auto-create ticket
 ```
 
-The user console is bound to localhost. It is not a remote administration port.
+The portal displays the stop reason, evidence, attempted actions, error log, ticket ID and IT summary. If the endpoint is not registered, the ticket is stored locally rather than discarded.
+
+## Ticket path
+
+```text
+Self-service escalation
+        |
+        v
+Structured ticket builder
+        |
+        +--> redact secret-like values
+        +--> bound error log size
+        +--> attach diagnostic evidence
+        +--> attach attempted actions
+        +--> state exact automation boundary
+        |
+        v
+Signed endpoint submission
+        |
+        v
+Central SQLite ticket store
+        |
+        +--> optional SMTP forward to IT
+        |
+        +--> admin lifecycle
+              open -> forwarded -> acknowledged -> resolved -> closed
+```
+
+SMTP failure never destroys the ticket. The server records the forwarding error and the administrator can retry forwarding later.
 
 ## End-to-end architecture
 
 ```text
-User / IT administrator
-        |
-        v
-Central Support-Agent server
-        |
-        | signed, expiring, allowlisted task
-        v
-Outbound endpoint poller
-        |
-        v
-Endpoint policy validation
-        |
-        +--> read-only diagnostics
-        |
-        +--> consent-gated low-risk repair
-        |
-        v
-Structured result and verification evidence
-        |
-        v
-Server audit store + user guidance + escalation
+User portal
+   |
+   +--> local restricted diagnostics
+   +--> verified repair consent
+   +--> ticket view
+   |
+   v
+Outbound endpoint client
+   |
+   | signed request + nonce
+   v
+Support-Agent control server
+   |
+   +--> policy / task broker
+   +--> ticket store
+   +--> optional SMTP ticket forwarding
+   +--> administrator API
+   |
+   v
+IT support workflow
 ```
+
+User PCs initiate outbound connections. They do not expose inbound control ports.
 
 ## Trust boundaries
 
-### User-mode console
+### User-mode portal
 
 Allowed:
 
-- local browser UI on `127.0.0.1`
+- localhost UI on `127.0.0.1`
 - gateway, ping and DNS checks
 - display of verified guides and packaged images
-- user approval or rejection of consent-required tasks
-- viewing verified results and uncertainty
+- one-click solve request
+- approval or rejection of consent-required repairs
+- viewing diagnostic evidence, uncertainty, stop reason and ticket information
 
 Not allowed:
 
@@ -91,11 +136,12 @@ dns_lookup
 flush_dns
 ```
 
-Every task is checked for:
+Every server task is checked for:
 
 - correct device ID
 - valid signature
 - expiration
+- replay nonce
 - action allowlist membership
 - exact parameter schema
 - user consent when required
@@ -112,79 +158,45 @@ The server provides:
 - HMAC-signed task envelopes
 - nonce-bound signed requests and replay rejection
 - one-time task claiming and result submission
+- ticket persistence and lifecycle state
+- optional server-side SMTP forwarding
 - SQLite audit history
 
-User PCs initiate outbound connections. They do not expose inbound control ports.
-
-## AI firewall
+## Anti-hallucination / evidence boundary
 
 ```text
-Model request
-    |
-    v
-Sanitized verified evidence
-    |
-    v
-Explanation only
+diagnostic tools
+    -> validated structured evidence
+    -> deterministic diagnosis
+    -> verified repair mapping
+    -> verified guide
+    -> explanation
 ```
 
-The advisor layer may explain:
+Rules:
 
-- structured diagnostic facts
-- deterministic diagnosis
-- uncertainty
-- the already selected verified guide
+1. A user-reported problem is not declared solved merely because a diagnostic passed.
+2. A repair is not declared successful until its follow-up verification passes.
+3. Unsupported diagnoses are escalated instead of mapped to invented fixes.
+4. Missing visual/video guidance causes omission or escalation, not generated instructions.
+5. The optional model can explain evidence but cannot create tools, tasks or commands.
 
-It cannot:
+## Ticket contents
 
-- create endpoint tasks
-- select arbitrary commands
-- access device credentials
-- connect directly to servers
-- change policies
+Each ticket can contain:
 
-Local advisor mode can use an Ollama-compatible service. External OpenAI-compatible mode is optional and receives a redacted payload.
-
-## Secure internet access
-
-Internet retrieval uses an allowlisted HTTPS fetcher. It rejects:
-
-- non-HTTPS URLs
-- hosts outside the configured allowlist
-- localhost and private, loopback, link-local or reserved addresses
-- redirects to prohibited destinations
-- oversized responses
-
-Web content is treated as untrusted data, never as authority to execute tools.
-
-## Verified guide library
-
-```text
-support_agent/
-├── guides.py
-├── content/
-│   └── guides.json
-└── assets/
-    └── windows11/
-        ├── dns_flush_01.svg
-        ├── dns_flush_02.svg
-        └── dns_flush_03.svg
-```
-
-Each guide records:
-
-- unique guide ID
-- supported diagnosis
-- operating system and version
-- risk level
-- verification status and review date
-- source reference
-- text steps
-- packaged image assets
-- optional pre-approved video URL
-- escalation conditions
-
-When no verified guide matches, Support-Agent escalates instead of inventing instructions.
+- user request
+- device ID
+- severity
+- verified diagnosis and confidence
+- diagnostic evidence
+- attempted actions
+- exact stop reason
+- bounded and redacted error log
+- user-facing response
+- IT-facing summary
+- creation and forwarding timestamps
+- forwarding error, if any
 
 ## Permission tiers
 
@@ -212,30 +224,39 @@ When no verified guide matches, Support-Agent escalates instead of inventing ins
 - database changes
 - unrestricted scripts or remote shell access
 
-## Implemented release
+## Implemented release v0.6
 
+- one-click **Solve my issue** portal
 - deterministic network diagnostics
-- structured incident reports
-- visual localhost user console
-- verified Windows 11 DNS guide with three SVG images
-- central FastAPI control server
+- verified Windows 11 DNS repair guide and SVG images
+- consent-gated DNS repair
+- before/after verification
+- automatic escalation when no verified repair exists
+- automatic escalation when a repair cannot be verified
+- automatic escalation when network health does not prove the user's reported problem is solved
+- structured ticket generation
+- bounded/redacted error logs
+- central ticket persistence
+- ticket lifecycle administration
+- optional SMTP forwarding to IT
 - signed outbound endpoint protocol
 - replay protection
-- consent-gated DNS repair with before/after verification
-- administrator CLI
 - device rotation and revocation
+- administrator CLI
 - optional advisor boundary
 - safe internet fetcher
 - registered server-health checks
-- Docker and local Compose deployment
-- automated regression tests
+- Docker/local Compose deployment
+- regression tests
 
 ## Next production milestones
 
 1. Add Windows 10, Linux and macOS guide packs.
-2. Add signed Windows and Linux installers.
-3. Store endpoint secrets in the operating-system key store.
-4. Integrate administrator identity and role-based access control.
-5. Add TLS or mutual TLS deployment profiles.
-6. Add rate limiting, monitoring, backups and retention controls.
-7. Complete threat modeling and an independent security assessment.
+2. Add printer, VPN, application and approved-service diagnostic/repair mappings.
+3. Add signed Windows and Linux installers.
+4. Store endpoint secrets in the operating-system key store.
+5. Integrate administrator identity and role-based access control.
+6. Add TLS or mutual TLS deployment profiles.
+7. Add ticket ownership, assignment, SLA timers and IT response-to-user messaging.
+8. Add rate limiting, monitoring, backups and retention controls.
+9. Complete threat modeling and an independent security assessment.
