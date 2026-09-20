@@ -1,6 +1,33 @@
 # Support-Agent
 
-Support-Agent is an evidence-first self-service IT support system. It runs restricted diagnostics, gives users verified visual guidance, optionally uses a local or external language model only to explain verified evidence, and supports a secure central server that sends signed allowlisted tasks to outbound endpoint agents.
+Support-Agent is an evidence-first self-service IT support system. A user describes the problem in plain language, the endpoint runs restricted diagnostics, attempts only approved low-risk repairs with consent, verifies the result, and automatically creates a clear IT ticket when self-service cannot continue safely.
+
+## User flow
+
+```text
+User describes problem
+        ↓
+Restricted diagnostics
+        ↓
+Deterministic diagnosis
+        ↓
+Verified repair available?
+  ├─ yes → ask permission → run allowlisted fix → verify again
+  │          ├─ verified fixed → close self-service request
+  │          └─ not verified → create ticket automatically
+  └─ no  → explain why automation stopped → create ticket automatically
+```
+
+A generated ticket includes:
+
+- the user request;
+- verified diagnostic evidence;
+- the diagnosis and confidence;
+- attempted actions;
+- the exact reason Support-Agent stopped;
+- a bounded, redacted error log;
+- a clear IT-facing summary;
+- forwarding status.
 
 ## Security model
 
@@ -10,10 +37,10 @@ Administrator -> authenticated control API
 Control server -> signed allowlisted tasks
 Endpoint -> outbound HTTPS polling
 Endpoint executor -> fixed action IDs only
-User console -> localhost-only visual guidance and consent
+User portal -> localhost-only solve / consent / ticket display
 ```
 
-The application has no arbitrary shell, PowerShell, remote desktop, file browser, registry editor or unrestricted server-access function.
+The application has no arbitrary shell, PowerShell, remote desktop, unrestricted file browser, registry editor or unrestricted server-access function.
 
 ## Install for testing
 
@@ -37,27 +64,38 @@ python -m pip install -e ".[dev]"
 pytest
 ```
 
-## Launch the visual user app
+## Test the self-service user portal
 
 ```bash
 support-agent-user
 ```
 
-The browser opens at `http://127.0.0.1:8770`. The interface is bound to the local computer only.
+Open `http://127.0.0.1:8770` if the browser does not open automatically.
 
-Without endpoint registration, the app runs in standalone mode. Press **Run local diagnosis** to perform gateway, internet and DNS checks. When a matching verified guide exists, the interface displays the packaged step images. It does not invent a video when no approved video is registered.
+Type a problem such as:
 
-## Local standalone CLI test
-
-```bash
-support-agent --os-name windows --os-version 11
+```text
+Wi-Fi says connected but websites will not open.
 ```
 
-The standalone CLI runs gateway, internet and DNS diagnostics, selects only verified local guides, prints the packaged image paths and saves unresolved incidents under `incidents/`.
+Press **Solve my issue**.
+
+The portal will show:
+
+- what it verified;
+- what diagnosis is supported by the evidence;
+- any verified repair guide and images;
+- an approval button if a safe repair is available;
+- whether the follow-up test proved the issue was fixed;
+- otherwise, the exact reason it could not continue;
+- the error log attached to the ticket;
+- the generated ticket ID and IT summary.
+
+Without server registration, unresolved tickets are saved under `~/.support-agent/tickets/` instead of being lost.
 
 # Central server test
 
-The server test uses three terminals: server, administrator and user app.
+The server test uses three terminals: server, administrator and user portal.
 
 ## 1. Start the local control server
 
@@ -87,8 +125,6 @@ support-agent-server --host 127.0.0.1 --port 8765
 
 ## 2. Register the user PC
 
-Run this in a second terminal using the same bootstrap token.
-
 ### Windows PowerShell
 
 ```powershell
@@ -114,64 +150,69 @@ support-agent-endpoint register \
 
 The endpoint secret is saved under `~/.support-agent/endpoint.json` with restrictive file permissions where supported.
 
-Now start the visual user app:
+Now launch:
 
 ```bash
 support-agent-user
 ```
 
-After registration, the app polls the server in the background. Read-only tasks run automatically. Consent-required tasks appear as **Approve** and **Decline** buttons.
+The portal will poll the server in the background. Read-only IT tasks can run automatically. Consent-required actions appear to the user before execution.
 
-## 3. Send a task from the administrator terminal
+## 3. Automatic ticketing
 
-Set the same administrator token used by the server.
+When the self-service solver reaches a policy boundary, has no verified repair, or a repair fails verification, the registered endpoint automatically submits a ticket to the control server.
 
-### Windows PowerShell
-
-```powershell
-$env:SUPPORT_ADMIN_TOKEN="replace-with-a-long-random-admin-token"
-support-agent-admin create-task `
-  --device-id test-pc-001 `
-  --action network_snapshot
-```
-
-### Linux or macOS
+View tickets:
 
 ```bash
-export SUPPORT_ADMIN_TOKEN="replace-with-a-long-random-admin-token"
-support-agent-admin create-task \
-  --device-id test-pc-001 \
-  --action network_snapshot
+support-agent-admin list-tickets
+support-agent-admin list-tickets --device-id test-pc-001
+support-agent-admin ticket ticket-xxxxxxxxxxxx
 ```
 
-The user app should automatically receive the task and show the resulting diagnosis.
-
-Consent-required DNS repair:
+Update lifecycle:
 
 ```bash
-support-agent-admin create-task \
-  --device-id test-pc-001 \
-  --action flush_dns \
-  --domain example.com
+support-agent-admin ticket-status ticket-xxxxxxxxxxxx acknowledged
+support-agent-admin ticket-status ticket-xxxxxxxxxxxx resolved
+support-agent-admin ticket-status ticket-xxxxxxxxxxxx closed
 ```
 
-The repair does not run silently. It waits in the user app for approval, executes the fixed allowlisted action, and verifies DNS afterward.
+Retry forwarding:
 
-## Administration
+```bash
+support-agent-admin forward-ticket ticket-xxxxxxxxxxxx
+```
+
+## 4. Optional automatic email forwarding to IT
+
+Ticket storage works without email configuration. To forward each new ticket automatically, configure the server process:
+
+```text
+SUPPORT_TICKET_EMAIL=it@example.com
+SUPPORT_FROM_EMAIL=support-agent@example.com
+SUPPORT_SMTP_HOST=smtp.example.com
+SUPPORT_SMTP_PORT=587
+SUPPORT_SMTP_USERNAME=...
+SUPPORT_SMTP_PASSWORD=...
+```
+
+The email contains a concise IT summary and the bounded redacted error log. SMTP credentials are never included in the ticket.
+
+## Administrator tasks
 
 ```bash
 support-agent-admin list-devices
 support-agent-admin list-tasks --device-id test-pc-001
+support-agent-admin create-task --device-id test-pc-001 --action network_snapshot
 support-agent-admin rotate-secret test-pc-001
 support-agent-admin revoke test-pc-001
 support-agent-admin activate test-pc-001
 ```
 
-After secret rotation, update the endpoint configuration with the newly returned secret.
-
 ## Optional advisor models
 
-Default behavior is deterministic and offline.
+Default behavior is deterministic and offline. A local or external model can be enabled only for explaining already verified evidence; it cannot create or execute endpoint tools.
 
 Local Ollama-compatible mode:
 
@@ -192,16 +233,8 @@ export SUPPORT_MODEL_API_KEY=secret
 support-agent
 ```
 
-External mode redacts private IP addresses and selected device fields. The model cannot create or execute tasks; it can only explain verified evidence and an already selected guide.
-
-## Server health registry
-
-Copy `config/server_health.example.json`, add only approved HTTPS health URLs, then:
-
-```bash
-support-agent-admin check-server --registry config/server_health.json public-example
-```
+External mode redacts private IP addresses and selected device fields.
 
 ## Production status
 
-This release is ready for controlled local testing. Before company deployment, add TLS termination or mutual TLS, OS key-store integration for endpoint secrets, real administrator identities and roles, rate limiting, database backup/encryption, signed installers and an independent security assessment.
+This release is intended for controlled testing. Before company deployment, add organization TLS or mutual TLS, OS key-store integration for endpoint secrets, real administrator identities and roles, rate limiting, database backup/encryption, signed installers, monitoring/retention policy, and an independent security assessment.
