@@ -48,12 +48,16 @@ def analyze_support_request(user_request: str) -> SolveOutcome:
     code = report.diagnosis.code
     if code == DiagnosisCode.NO_NETWORK_FAULT_DETECTED:
         return SolveOutcome(
-            status="resolved",
+            status="escalate",
             user_request=request_text,
             report=report,
+            stop_reason=(
+                "The approved network checks passed, but Support-Agent did not reproduce or verify the user's reported problem. "
+                "No repair is justified by the current evidence."
+            ),
             user_message=(
-                "The approved network checks passed. I did not make a system change. "
-                "If your application is still failing, I will escalate with these results rather than claim it is fixed."
+                "The network checks passed, but that does not prove your reported problem is solved. "
+                "I will create a ticket with the healthy network evidence so IT does not repeat the same checks."
             ),
         )
 
