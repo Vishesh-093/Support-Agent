@@ -3,14 +3,13 @@ from __future__ import annotations
 import argparse
 import sys
 import threading
-from pathlib import Path
 
 from .control.endpoint import EndpointSettings
 from .guides import build_teaching_plan, resolve_asset
 from .user_portal import UserPortalState
 
 try:
-    from PySide6.QtCore import Qt, QTimer
+    from PySide6.QtCore import QTimer
     from PySide6.QtGui import QFont
     from PySide6.QtSvgWidgets import QSvgWidget
     from PySide6.QtWidgets import (
@@ -31,7 +30,7 @@ try:
     )
 except ImportError as exc:  # pragma: no cover - packaging/runtime guard
     raise SystemExit(
-        "The desktop UI requires PySide6. Install with: python -m pip install -e '.[desktop]'"
+        "The desktop UI requires PySide6. Install with: python -m pip install -e ."
     ) from exc
 
 
@@ -61,6 +60,12 @@ QScrollArea { border: none; }
 """
 
 
+def _section_label(text: str) -> QLabel:
+    label = QLabel(text)
+    label.setObjectName("SectionTitle")
+    return label
+
+
 class SupportAgentWindow(QMainWindow):
     def __init__(self, settings: EndpointSettings | None) -> None:
         super().__init__()
@@ -78,6 +83,7 @@ class SupportAgentWindow(QMainWindow):
         self.issue_input.setFixedHeight(120)
         self.solve_button = QPushButton("Solve my issue")
         self.solve_button.clicked.connect(self._solve)
+
         self.approve_button = QPushButton("Approve recommended fix")
         self.approve_button.clicked.connect(self._approve_fix)
         self.decline_button = QPushButton("Decline")
@@ -85,6 +91,19 @@ class SupportAgentWindow(QMainWindow):
         self.decline_button.clicked.connect(self._decline_fix)
         self.approve_button.hide()
         self.decline_button.hide()
+
+        self.server_task_label = QLabel("")
+        self.server_task_label.setWordWrap(True)
+        self.server_task_label.setObjectName("Warning")
+        self.server_task_label.hide()
+        self.server_approve_button = QPushButton("Approve IT-requested action")
+        self.server_approve_button.clicked.connect(self._approve_server_task)
+        self.server_decline_button = QPushButton("Decline IT action")
+        self.server_decline_button.setObjectName("Danger")
+        self.server_decline_button.clicked.connect(self._decline_server_task)
+        self.server_approve_button.hide()
+        self.server_decline_button.hide()
+
         self.status_label = QLabel("Ready. Describe the issue and let Support-Agent collect evidence.")
         self.status_label.setWordWrap(True)
         self.status_label.setObjectName("Muted")
@@ -178,7 +197,7 @@ class SupportAgentWindow(QMainWindow):
             "Describe the problem. Support-Agent will collect restricted evidence, try only approved fixes, and create a clear ticket when it must stop.",
         )
         card, card_layout = self._card()
-        card_layout.addWidget(QLabel("What is not working?", objectName="SectionTitle"))
+        card_layout.addWidget(_section_label("What is not working?"))
         card_layout.addWidget(self.issue_input)
         actions = QHBoxLayout()
         actions.addWidget(self.solve_button)
@@ -187,10 +206,16 @@ class SupportAgentWindow(QMainWindow):
         actions.addStretch(1)
         card_layout.addLayout(actions)
         card_layout.addWidget(self.status_label)
+        card_layout.addWidget(self.server_task_label)
+        server_actions = QHBoxLayout()
+        server_actions.addWidget(self.server_approve_button)
+        server_actions.addWidget(self.server_decline_button)
+        server_actions.addStretch(1)
+        card_layout.addLayout(server_actions)
         layout.addWidget(card)
 
         guide_card, guide_layout = self._card()
-        guide_layout.addWidget(QLabel("Verified repair guidance", objectName="SectionTitle"))
+        guide_layout.addWidget(_section_label("Verified repair guidance"))
         guide_host = QWidget()
         self.guide_container = QVBoxLayout(guide_host)
         self.guide_container.setContentsMargins(0, 0, 0, 0)
@@ -220,14 +245,14 @@ class SupportAgentWindow(QMainWindow):
         top, top_layout = self._card()
         top_layout.addWidget(self.ticket_id)
         top_layout.addWidget(self.ticket_status)
-        top_layout.addWidget(QLabel("Why automation stopped", objectName="SectionTitle"))
+        top_layout.addWidget(_section_label("Why automation stopped"))
         top_layout.addWidget(self.stop_reason)
         layout.addWidget(top)
 
         summary, summary_layout = self._card()
-        summary_layout.addWidget(QLabel("IT-facing summary", objectName="SectionTitle"))
+        summary_layout.addWidget(_section_label("IT-facing summary"))
         summary_layout.addWidget(self.it_summary)
-        summary_layout.addWidget(QLabel("Bounded error log", objectName="SectionTitle"))
+        summary_layout.addWidget(_section_label("Bounded error log"))
         summary_layout.addWidget(self.error_log)
         layout.addWidget(summary, 1)
         return page
@@ -264,7 +289,8 @@ class SupportAgentWindow(QMainWindow):
             try:
                 function()
             except Exception as exc:
-                self.state.last_error = f"Desktop operation failed: {type(exc).__name__}: {exc}"
+                with self.state.lock:
+                    self.state.last_error = f"Desktop operation failed: {type(exc).__name__}: {exc}"
             finally:
                 self._busy = False
 
@@ -288,6 +314,23 @@ class SupportAgentWindow(QMainWindow):
 
     def _decline_fix(self) -> None:
         self.state.decline_recommended_fix()
+        self._refresh(force=True)
+
+    def _approve_server_task(self) -> None:
+        snap = self.state.snapshot()
+        task = snap.get("pending_server_task")
+        if task is None:
+            return
+        answer = QMessageBox.question(
+            self,
+            "Approve IT-requested action",
+            f"IT requested '{task.action.value}'. Allow this registered action to run?",
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._run_async(self.state.approve_server_task)
+
+    def _decline_server_task(self) -> None:
+        self.state.decline_server_task()
         self._refresh(force=True)
 
     def _clear_layout(self, layout: QVBoxLayout) -> None:
@@ -332,6 +375,15 @@ class SupportAgentWindow(QMainWindow):
         needs_consent = outcome is not None and outcome.status == "needs_consent"
         self.approve_button.setVisible(needs_consent)
         self.decline_button.setVisible(needs_consent)
+
+        has_server_task = pending is not None
+        self.server_task_label.setVisible(has_server_task)
+        self.server_approve_button.setVisible(has_server_task)
+        self.server_decline_button.setVisible(has_server_task)
+        if pending is not None:
+            self.server_task_label.setText(
+                f"IT approval request: {pending.action.value}\nParameters: {pending.parameters}"
+            )
 
         self._refresh_evidence(outcome)
         self._refresh_guide(outcome)
@@ -430,8 +482,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Support-Agent")
     app.setStyleSheet(APP_STYLE)
-    font = QFont("Segoe UI", 10)
-    app.setFont(font)
+    app.setFont(QFont("Segoe UI", 10))
     window = SupportAgentWindow(_load_settings(args.config))
     window.show()
     return app.exec()
