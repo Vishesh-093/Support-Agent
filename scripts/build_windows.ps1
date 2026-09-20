@@ -28,6 +28,7 @@ if (-not $SkipTests) {
 Remove-Item -Recurse -Force build -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force dist\Support-Agent -ErrorAction SilentlyContinue
 Remove-Item -Force dist\Support-Agent-windows-x64.zip -ErrorAction SilentlyContinue
+Remove-Item -Force dist\Support-Agent-windows-x64.sha256 -ErrorAction SilentlyContinue
 
 Write-Host "Building native desktop app..." -ForegroundColor Cyan
 python -m PyInstaller --noconfirm --clean packaging\Support-Agent.spec
@@ -40,14 +41,19 @@ if (-not (Test-Path $Exe)) {
 
 if (-not $NoZip) {
     Write-Host "Creating portable ZIP..." -ForegroundColor Cyan
-    Compress-Archive -Path "dist\Support-Agent\*" -DestinationPath "dist\Support-Agent-windows-x64.zip" -Force
+    $Zip = Join-Path $Root "dist\Support-Agent-windows-x64.zip"
+    $Checksum = Join-Path $Root "dist\Support-Agent-windows-x64.sha256"
+    Compress-Archive -Path "dist\Support-Agent\*" -DestinationPath $Zip -Force
+    $Hash = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
+    "$Hash  Support-Agent-windows-x64.zip" | Set-Content $Checksum
 }
 
-Write-Host "" 
+Write-Host ""
 Write-Host "Build ready:" -ForegroundColor Green
 Write-Host "  $Exe"
 if (-not $NoZip) {
     Write-Host "  $(Join-Path $Root 'dist\Support-Agent-windows-x64.zip')"
+    Write-Host "  $(Join-Path $Root 'dist\Support-Agent-windows-x64.sha256')"
 }
-Write-Host "" 
+Write-Host ""
 Write-Host "Run Support-Agent.exe directly for the first endpoint test." -ForegroundColor Green
