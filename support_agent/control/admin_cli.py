@@ -38,6 +38,18 @@ def main() -> int:
     create.add_argument("--ttl", type=int, default=300)
     get_task = sub.add_parser("task")
     get_task.add_argument("task_id")
+
+    tickets = sub.add_parser("list-tickets")
+    tickets.add_argument("--device-id")
+    tickets.add_argument("--status", choices=["open", "forwarded", "acknowledged", "resolved", "closed"])
+    get_ticket = sub.add_parser("ticket")
+    get_ticket.add_argument("ticket_id")
+    ticket_status = sub.add_parser("ticket-status")
+    ticket_status.add_argument("ticket_id")
+    ticket_status.add_argument("status", choices=["open", "forwarded", "acknowledged", "resolved", "closed"])
+    forward = sub.add_parser("forward-ticket")
+    forward.add_argument("ticket_id")
+
     rotate = sub.add_parser("rotate-secret")
     rotate.add_argument("device_id")
     revoke = sub.add_parser("revoke")
@@ -68,11 +80,39 @@ def main() -> int:
             parameters["domain"] = args.domain
         if args.internet_target:
             parameters["internet_target"] = args.internet_target
-        result = request_json(args.server_url, args.token, "POST", "/v1/admin/tasks",
-                              {"device_id": args.device_id, "action": args.action,
-                               "parameters": parameters, "ttl_seconds": args.ttl})
+        result = request_json(
+            args.server_url,
+            args.token,
+            "POST",
+            "/v1/admin/tasks",
+            {
+                "device_id": args.device_id,
+                "action": args.action,
+                "parameters": parameters,
+                "ttl_seconds": args.ttl,
+            },
+        )
     elif args.command == "task":
         result = request_json(args.server_url, args.token, "GET", f"/v1/admin/tasks/{args.task_id}")
+    elif args.command == "list-tickets":
+        query_args = {}
+        if args.device_id:
+            query_args["device_id"] = args.device_id
+        if args.status:
+            query_args["status"] = args.status
+        suffix = "?" + urllib.parse.urlencode(query_args) if query_args else ""
+        result = request_json(args.server_url, args.token, "GET", "/v1/admin/tickets" + suffix)
+    elif args.command == "ticket":
+        result = request_json(args.server_url, args.token, "GET", f"/v1/admin/tickets/{args.ticket_id}")
+    elif args.command == "ticket-status":
+        result = request_json(
+            args.server_url,
+            args.token,
+            "POST",
+            f"/v1/admin/tickets/{args.ticket_id}/status/{args.status}",
+        )
+    elif args.command == "forward-ticket":
+        result = request_json(args.server_url, args.token, "POST", f"/v1/admin/tickets/{args.ticket_id}/forward")
     elif args.command == "rotate-secret":
         result = request_json(args.server_url, args.token, "POST", f"/v1/admin/devices/{args.device_id}/rotate")
     elif args.command == "revoke":
