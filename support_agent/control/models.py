@@ -25,6 +25,20 @@ class TaskStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class TicketStatus(StrEnum):
+    OPEN = "open"
+    FORWARDED = "forwarded"
+    ACKNOWLEDGED = "acknowledged"
+    RESOLVED = "resolved"
+    CLOSED = "closed"
+
+
+class TicketSeverity(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
 class RegisterDeviceRequest(BaseModel):
     device_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$")
     display_name: str = Field(min_length=1, max_length=120)
@@ -82,3 +96,34 @@ class TaskView(BaseModel):
     expires_at: datetime
     delivered_at: datetime | None = None
     result: TaskResultSubmission | None = None
+
+
+class CreateTicketRequest(BaseModel):
+    user_request: str = Field(min_length=1, max_length=2000)
+    severity: TicketSeverity = TicketSeverity.MEDIUM
+    stop_reason: str = Field(min_length=1, max_length=2000)
+    user_message: str = Field(min_length=1, max_length=4000)
+    it_summary: str = Field(min_length=1, max_length=8000)
+    diagnostics: list[dict[str, Any]] = Field(default_factory=list)
+    attempted_actions: list[dict[str, Any]] = Field(default_factory=list)
+    error_log: list[str] = Field(default_factory=list, max_length=100)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class TicketView(BaseModel):
+    ticket_id: str
+    device_id: str
+    user_request: str
+    severity: TicketSeverity
+    status: TicketStatus
+    stop_reason: str
+    user_message: str
+    it_summary: str
+    diagnostics: list[dict[str, Any]]
+    attempted_actions: list[dict[str, Any]]
+    error_log: list[str]
+    metadata: dict[str, Any]
+    created_at: datetime
+    updated_at: datetime
+    forwarded_at: datetime | None = None
+    forward_error: str | None = None
