@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "support-agent"
-version = "0.5.0"
-description = "Evidence-first IT support, verified coaching and secure server-to-endpoint control"
+version = "0.6.0"
+description = "Evidence-first IT support, verified coaching, auto-ticketing and secure server-to-endpoint control"
 requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115,<1",
@@ -21,7 +21,7 @@ dev = [
 
 [project.scripts]
 support-agent = "support_agent.cli:main"
-support-agent-user = "support_agent.user_ui:main"
+support-agent-user = "support_agent.user_portal:main"
 support-agent-server = "support_agent.control.server_cli:main"
 support-agent-endpoint = "support_agent.control.endpoint_cli:main"
 support-agent-admin = "support_agent.control.admin_cli:main"
